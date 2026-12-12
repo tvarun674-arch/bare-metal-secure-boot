@@ -1,0 +1,27 @@
+name: Bare metal boot regression
+on: [push, pull_request]
+jobs:
+  boot:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y gcc-riscv64-unknown-elf qemu-system-misc
+      - name: Build and execute both images
+        run: |
+          set -eux
+          for mode in valid tampered; do
+            flags=""
+            if [ "$mode" = tampered ]; then flags="-DTAMPER"; fi
+            riscv64-unknown-elf-gcc -march=rv64imac -mabi=lp64 -mcmodel=medany -msmall-data-limit=0 -ffreestanding -fno-builtin -nostdlib -O2 -Wl,--no-relax -T boot/link.ld $flags boot/start.S boot/boot.c -o "$mode.elf"
+            timeout 20 qemu-system-riscv64 -machine virt -bios none -nographic -kernel "$mode.elf" > "$mode.log" 2>&1
+            cat "$mode.log"
+          done
+          grep -F 'BOOT: AUTHENTICATED' valid.log
+          grep -F 'APP: EXECUTED' valid.log
+          grep -F 'BOOT: REJECT' tampered.log
+          ! grep -E 'APP: EXECUTED|BOOT: AUTHENTICATED|FAIL:' tampered.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: uart-logs
+          path: "*.log"
